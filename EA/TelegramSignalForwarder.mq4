@@ -15,6 +15,26 @@ enum ENUM_NAS100_SYMBOL {
   US100_M6
 };
 
+// Broker-specific symbol name for USOIL (select the one your broker uses)
+enum ENUM_USOIL_SYMBOL {
+  USOIL,
+  SPOTCRUDE_R,  // SpotCrude.r
+  XTIUSD,
+  WTI,
+  USOUSD,
+  USOIL_R       // USOIL.r
+};
+
+// Broker-specific symbol name for US30 (select the one your broker uses)
+enum ENUM_US30_SYMBOL {
+  US30,
+  US30_R,       // US30.r
+  DJ30,
+  DJI30,
+  WS30,
+  US30_CASH     // US30Cash
+};
+
 //+------------------------------------------------------------------+
 //|--- Input Parameters (EA Configuration)                         |
 //+------------------------------------------------------------------+
@@ -23,6 +43,8 @@ input int    brokerTimeOffsetMinutes  = 120;   // UTC offset in minutes (UTC+2 =
 input int    signalMaxAgeMinutes      = 5;     // Max signal age in minutes
 input string symbolPostfix            = "";     // Symbol postfix (e.g. .m .ecn)
 input ENUM_NAS100_SYMBOL nas100Symbol = NAS100; // NAS100 broker symbol name
+input ENUM_USOIL_SYMBOL usoilSymbol   = USOIL;  // USOIL broker symbol name
+input ENUM_US30_SYMBOL us30Symbol     = US30;   // US30 broker symbol name
 input double accountRiskPercentage = 1.0; // Risk percentage per trade
 input double stopLossMultiplier       = 0.2;   // SL at TP1: 0.0=entry, 1.0=original
 input double marginBufferPercentage   = 70.0;  // Max free margin usage (%)
@@ -1286,6 +1308,26 @@ string ResolveSymbol(string rawSymbol)
       case USTECH100: return "USTECH100";
       case US100_M6:  return "US100_M6";
       default:        return "NAS100";
+    }
+  }
+  if (rawSymbol == "USOIL") {
+    switch(usoilSymbol) {
+      case SPOTCRUDE_R: return "SpotCrude.r";
+      case XTIUSD:      return "XTIUSD";
+      case WTI:         return "WTI";
+      case USOUSD:      return "USOUSD";
+      case USOIL_R:     return "USOIL.r";
+      default:          return "USOIL";
+    }
+  }
+  if (rawSymbol == "US30") {
+    switch(us30Symbol) {
+      case US30_R:    return "US30.r";
+      case DJ30:      return "DJ30";
+      case DJI30:     return "DJI30";
+      case WS30:      return "WS30";
+      case US30_CASH: return "US30Cash";
+      default:        return "US30";
     }
   }
   return rawSymbol;
