@@ -328,7 +328,7 @@ Signal ReadSignalFile()
         if(!FileExists(gSignalFile))
           return signal;
         signalFileHandle = FileOpen(gSignalFile, FILE_READ|FILE_SHARE_READ | FILE_TXT | FILE_ANSI);
-        PrintLog(": --- opening " + gSignalFile + " ---");
+        PrintLog(": ----NEW SIGNAL DETECTED --> opening " + gSignalFile + "----");
         if(signalFileHandle == INVALID_HANDLE) {
           PrintLog(": Failed to open signal file");
           return signal;
@@ -345,9 +345,7 @@ Signal ReadSignalFile()
         return signal;
       }
       line = FileReadString(signalFileHandle);
-      if(debugMode) {
-        PrintLog(": Read signal line: [" + line + "]");
-      }
+      PrintLog(": " + line);
       if(!IsTesting()) {
         FileClose(signalFileHandle);
         signalFileHandle = -1;
@@ -1008,6 +1006,11 @@ bool SetCurrentOrderStopLoss(Signal &signal)
   string operation = isModifySignal ? "SL modification" : "SL breakeven";
   double newStopLoss = isModifySignal ? signal.stopLoss : OrderOpenPrice();
 
+  // Parse the order's own TP level from its comment (GID|CHANNEL|LEVEL) so
+  // log lines can show exactly which order within the GID they refer to.
+  OrderCommentInfo orderInfo = ParseOrderComment();
+  string gidLevel = IntegerToString(signal.groupId) + "|" + IntegerToString(orderInfo.isValid ? orderInfo.tpLevel : 0);
+
   double currentSL = OrderStopLoss();
   double currentTP = OrderTakeProfit();
   int digits = MarketInfo(OrderSymbol(), MODE_DIGITS);
@@ -1023,7 +1026,19 @@ bool SetCurrentOrderStopLoss(Signal &signal)
     int commentPartCount = StringSplit(OrderComment(), '|', commentParts);
     if (commentPartCount >= 3) {
       int orderTpLevel = StrToInteger(commentParts[2]);
-      if (orderTpLevel > 0 && orderTpLevel <= signal.tpCount) {
+      if (orderTpLevel > signal.tpCount) {
+        // This order was opened during warmup with more TP levels than the
+        // real signal actually specifies (e.g. 4 warmup orders but only 3
+        // real TPs) - it has no matching TP in the real signal, so it must
+        // not be left running on its stale warmup-estimated TP. Close it
+        // instead of silently leaving the TP untouched.
+        PrintLog(": Order #" + IntegerToString(OrderTicket()) +
+                 " TP level " + IntegerToString(orderTpLevel) +
+                 " exceeds signal TP count " + IntegerToString(signal.tpCount) +
+                 " for GID=" + IntegerToString(signal.groupId) + ", closing leftover warmup order");
+        return CloseCurrentOrder(signal);
+      }
+      if (orderTpLevel > 0) {
         newTp = signal.tpLevels[orderTpLevel - 1]; // Array is 0-based, TP levels are 1-based
         newTp = NormalizeDouble(newTp, digits);
         shouldUpdateTp = true;
@@ -1039,7 +1054,7 @@ bool SetCurrentOrderStopLoss(Signal &signal)
 
     if (OrderModify(OrderTicket(), op, normalizedNewSL, newTp, OrderExpiration(), clrGold)) {
       string logMsg = "[OK] " + operation + " #" + IntegerToString(OrderTicket()) +
-                      " GID=" + IntegerToString(signal.groupId);
+                      " GID=" + gidLevel;
       if (slChanged)
         logMsg += " SL: " + DoubleToString(currentSL, digits) + "->" + DoubleToString(normalizedNewSL, digits);
       if (tpChanged)
@@ -1053,7 +1068,7 @@ bool SetCurrentOrderStopLoss(Signal &signal)
         return CloseCurrentOrder(signal);
       } else {
         PrintLog(": [ERR] " + operation + " #" + IntegerToString(OrderTicket()) +
-                 " GID=" + IntegerToString(signal.groupId) +
+                 " GID=" + gidLevel +
                  " err=" + IntegerToString(error));
         return false;
       }
@@ -1455,6 +1470,16 @@ void ProcessDynamicTrailingStop()
     double closePrice = OrderClosePrice();
     int orderType = OrderType();
     for(int i = 0; i < signal.tpCount; i++) {
+      // A TP level on the wrong side of the entry (e.g. a provider typo -
+      // a SELL TP that ended up above entry) must never be treated as
+      // "reached": that condition would be true for virtually any real
+      // market price, causing a false TP-hit the moment the order fills,
+      // long before any genuine take-profit was actually approached.
+      bool tpOnValidSide = (orderType == OP_BUY && signal.tpLevels[i] > signal.entry) ||
+                           (orderType == OP_SELL && signal.tpLevels[i] < signal.entry);
+      if(!tpOnValidSide)
+        continue;
+
       if((orderType == OP_BUY && closePrice >= signal.tpLevels[i]) ||
           (orderType == OP_SELL && closePrice <= signal.tpLevels[i])) {
         priceTpHitLevel = i + 1; // TP levels are 1-based
@@ -1463,9 +1488,20 @@ void ProcessDynamicTrailingStop()
 
     // get TP hit level based on last closed orders
     // (e.g. if current price has already reversed)
+    // IMPORTANT: a sibling order from the same GID can close with a comment
+    // TP level that has no counterpart in the real signal (e.g. a leftover
+    // warmup order beyond the real TP count, closed administratively - see
+    // the "closing leftover warmup order" branch in SetCurrentOrderStopLoss).
+    // That closure carries no information about any real, price-based TP
+    // being hit, so it must NOT be allowed to masquerade as one - otherwise
+    // it would immediately fast-forward the cascade (e.g. trigger breakeven/
+    // trailing) for the still-open, legitimately-tracked siblings before
+    // their own TP was ever actually reached. Skip any level beyond the
+    // signal's real TP count entirely, rather than clamping it afterwards.
     int lastClosedTpHitLevel = 0;
     for(int i = 0; i < 5; i++) {
       if(lastOrderInfos[i].groupId != signal.groupId) continue;
+      if(signal.tpCount > 0 && lastOrderInfos[i].tpLevel > signal.tpCount) continue;
       lastClosedTpHitLevel = MathMax(lastClosedTpHitLevel, lastOrderInfos[i].tpLevel);
     }
 
@@ -1479,12 +1515,15 @@ void ProcessDynamicTrailingStop()
       bool modified = OrderModify(OrderTicket(), OrderOpenPrice(), newSL,
                                   OrderTakeProfit(), OrderExpiration(), clrOrange);
       int digits = MarketInfo(OrderSymbol(), MODE_DIGITS);
+      string gidLevel = IntegerToString(info.groupId) + "|" + IntegerToString(info.tpLevel);
       if(modified) {
         PrintLog(": Trailing SL updated for ticket:" + IntegerToString(OrderTicket()) +
+                 " GID=" + gidLevel +
                  " from " + DoubleToString(currentSL, digits) +
                  " to " + DoubleToString(newSL, digits));
       } else if (GetLastError() == ERR_INVALID_STOPS) {
         PrintLog(": Failed to update trailing SL for ticket:" + IntegerToString(OrderTicket()) +
+                 " GID=" + gidLevel +
                  " from " + DoubleToString(currentSL, digits) +
                  " to " + DoubleToString(newSL, digits) +
                  " at price " + DoubleToString(OrderClosePrice(), digits) +
@@ -1492,6 +1531,7 @@ void ProcessDynamicTrailingStop()
         CloseCurrentOrder(signal);
       } else {
         PrintLog(": Failed to update trailing SL for ticket:" + IntegerToString(OrderTicket()) +
+                 " GID=" + gidLevel +
                  " from " + DoubleToString(currentSL, digits) +
                  " to " + DoubleToString(newSL, digits) +
                  " at price " + DoubleToString(OrderClosePrice(), digits) +

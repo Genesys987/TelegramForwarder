@@ -1058,30 +1058,42 @@ def parse_signal(text: str) -> SignalData | None:
             # Set TP to 0 to indicate no TP should be set (order opens without TP)
             signal.take_profits = [0]
         else:
-            # Process "open" TP values - calculate them based on previous TP and signal type
+            # Process "open" TP values - calculate them based on the TP spacing
+            # ("lépésköz") observed in the signal itself, so the extrapolated
+            # level follows the same progression as the real TPs instead of a
+            # fixed pip offset. We never leave an "open" TP without a concrete
+            # price: some channels don't send a reliable close signal, so a
+            # TP-less order would otherwise be left to run unmanaged.
             processed_tps = []
             for i, tp in enumerate(take_profits):
                 if tp == "open":
-                    # Calculate "open" TP based on the previous TP (if exists) or entry price
-                    if i > 0 and isinstance(processed_tps[i - 1], (int, float)):
-                        # Case 1: Previous TP exists - use prev_tp ± 4
-                        prev_tp = processed_tps[i - 1]
-                        if is_buy_signal(signal.signal_type):
-                            # For BUY/BUYLIMIT: open TP should be higher (prev_tp + 4)
-                            calculated_tp = prev_tp + 4
+                    is_buy = is_buy_signal(signal.signal_type)
+                    step = None
+                    if len(processed_tps) >= 2 and all(
+                        isinstance(v, (int, float)) for v in processed_tps[-2:]
+                    ):
+                        # Case 1: at least two previous numeric TPs - reuse the
+                        # most recent step between them
+                        step = abs(processed_tps[-1] - processed_tps[-2])
+                    elif len(processed_tps) == 1 and isinstance(
+                        processed_tps[-1], (int, float)
+                    ):
+                        if signal.entry is not None and signal.entry != 0:
+                            # Case 2: single previous TP - use its distance from entry
+                            step = abs(processed_tps[-1] - signal.entry)
                         else:
-                            # For SELL: open TP should be lower (prev_tp - 4)
-                            calculated_tp = prev_tp - 4
+                            # No entry to derive a step from - fall back to a
+                            # fixed small offset (legacy behavior)
+                            step = 4
+
+                    if step is not None:
+                        prev_tp = processed_tps[-1]
+                        calculated_tp = prev_tp + step if is_buy else prev_tp - step
                         processed_tps.append(calculated_tp)
                     elif signal.entry is not None and signal.entry != 0:
-                        # Case 2: No previous TP but have entry - use entry ± 6
+                        # Case 3: no previous TP at all - use entry ± 6
                         entry_price = signal.entry
-                        if is_buy_signal(signal.signal_type):
-                            # For BUY/BUYLIMIT: open TP should be higher (entry + 6)
-                            calculated_tp = entry_price + 6
-                        else:
-                            # For SELL: open TP should be lower (entry - 6)
-                            calculated_tp = entry_price - 6
+                        calculated_tp = entry_price + 6 if is_buy else entry_price - 6
                         processed_tps.append(calculated_tp)
                     else:
                         print(
@@ -1093,6 +1105,29 @@ def parse_signal(text: str) -> SignalData | None:
                     processed_tps.append(tp)
 
             take_profits = processed_tps
+
+            # Discard any TP that lands on the wrong side of the entry for
+            # this signal's direction (e.g. a gross provider typo such as a
+            # SELL TP far above entry). Sorting by raw magnitude below would
+            # otherwise push such an outlier to the very front of the list -
+            # silently displacing the real, correctly-ordered TPs by one
+            # slot (e.g. the genuine TP1 ending up mislabeled as TP2).
+            if signal.entry is not None and signal.entry != 0:
+                is_buy = is_buy_signal(signal.signal_type)
+                valid_tps = []
+                for tp in take_profits:
+                    if is_buy and tp <= signal.entry:
+                        print(
+                            f"Warning: Discarding TP {tp} - should be higher than entry {signal.entry} for BUY"
+                        )
+                        continue
+                    if not is_buy and tp >= signal.entry:
+                        print(
+                            f"Warning: Discarding TP {tp} - should be lower than entry {signal.entry} for SELL"
+                        )
+                        continue
+                    valid_tps.append(tp)
+                take_profits = valid_tps
 
             # Sort TPs based on signal type
             if is_buy_signal(signal.signal_type):

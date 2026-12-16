@@ -134,22 +134,23 @@ class TestSignalParser(unittest.TestCase):
                 3343.0,
             ),
             # Signal 15: NEW - Colon entry format with "open" TP
+            # (one prior TP, so step = distance from entry to TP1: 3346-3340.5=5.5)
             (
                 "Gold buy : 3340.5 -3338\n\nSl 3335\n\nTp 1 : 3346\nTp 2 : open",
                 "BUY",
                 "XAUUSD",
                 3340.5,
-                [3346.0, 3350.0],
+                [3346.0, 3351.5],
                 3335.0,
             ),
             # Signal 16: NEW - T.P format with numbered take profits
             (
-                "BTCUSD SELL 115000\nT.P1 1146000\nT.P2 1145000\nT.P3 1144000\nT.P4 1143000\nS.L   1159000",
+                "BTCUSD SELL 115000\nT.P1 114600\nT.P2 114500\nT.P3 114400\nT.P4 114300\nS.L   115900",
                 "SELL",
                 "BTCUSD",
                 115000.0,
-                [1146000.0, 1145000.0, 1144000.0, 1143000.0],
-                1159000.0,
+                [114600.0, 114500.0, 114400.0, 114300.0],
+                115900.0,
             ),
             # Signal 17: NEW - Multi-line GOLD/XAUUSD with entry range and slash-separated TPs
             (
@@ -206,12 +207,13 @@ class TestSignalParser(unittest.TestCase):
                 3565.0,
             ),
             # Signal 23: NEW - Abbreviated price format (4207/04 -> 4207/4204)
+            # (>=2 prior TPs, so step = gap between last two: 4222-4219=3)
             (
                 "GOLD BUY 4207/04\n\nTP 4210\nTP 4213\nTP 4216\nTP 4219\nTP 4222\nTP Open\n\nSL 4199",
                 "BUY",
                 "XAUUSD",
                 4207.0,
-                [4210.0, 4213.0, 4216.0, 4219.0, 4222.0, 4226.0],
+                [4210.0, 4213.0, 4216.0, 4219.0, 4222.0, 4225.0],
                 4199.0,
             ),
             # Signal 24: NEW - Gold Sell @ range format
@@ -233,13 +235,37 @@ class TestSignalParser(unittest.TestCase):
                 4361.0,
             ),
             # Signal 26: Gold buy now with range and open TP
+            # (>=2 prior TPs, so step = gap between last two: 4023-4021=2)
             (
                 "Gold buy now 4017.1 - 4014\n\nSL: 4011\n\nTP: 4019\nTP: 4021\nTP: 4023\nTP: open",
                 "BUY",
                 "XAUUSD",
                 4017.1,
-                [4019.0, 4021.0, 4023.0, 4027.0],
+                [4019.0, 4021.0, 4023.0, 4025.0],
                 4011.0,
+            ),
+            # Signal 26b: NEW - "open" TP reuses the step between the last two
+            # numeric TPs (4314-4307=7, so the next step 4320-4314=6 is
+            # extrapolated: 4320+6=4326), instead of a fixed +4 offset.
+            (
+                "Gold buy now 4301 - 4298\n\nSL: 4294\n\nTP: 4307\nTP: 4314\nTP: 4320\nTP: open",
+                "BUY",
+                "XAUUSD",
+                4301.0,
+                [4307.0, 4314.0, 4320.0, 4326.0],
+                4294.0,
+            ),
+            # Signal 26c: NEW - a gross provider typo (4700, far on the wrong
+            # side of entry for a SELL) must be discarded BEFORE sorting,
+            # otherwise sort(reverse=True) would push the outlier to the
+            # front and mislabel the real TP1 (3704) as TP2.
+            (
+                "High risk:\nXauusd sell limit;\n3708.5-3713.5\nSl 3722\n\nTp-s;\n3704\n4700\n3695\n3688",
+                "SELLLIMIT",
+                "XAUUSD",
+                3708.5,
+                [3704.0, 3695.0, 3688.0],
+                3722.0,
             ),
             # Signal 27: Buy Gold @4013.3-4008.3 with two TPs
             (
@@ -676,10 +702,10 @@ class TestSignalParser(unittest.TestCase):
             ),
             # Signal 75: NEW - BUY with hash-prefixed symbols "Buy #XAUUSD #GOLD price-range"
             (
-                "Buy #XAUUSD #GOLD 4703-4797\n\nSL 4691\n\nTP 4705\nTP 4707\nTP 4711\nTP 4715\nTP 4723\n\nFollow Proper Money Management ‼️",
+                "Buy #XAUUSD #GOLD 4703-4704\n\nSL 4691\n\nTP 4705\nTP 4707\nTP 4711\nTP 4715\nTP 4723\n\nFollow Proper Money Management ‼️",
                 "BUY",
                 "XAUUSD",
-                4797.0,
+                4704.0,
                 [4705.0, 4707.0, 4711.0, 4715.0, 4723.0],
                 4691.0,
             ),
