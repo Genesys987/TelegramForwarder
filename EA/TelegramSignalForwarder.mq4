@@ -18,6 +18,7 @@ enum ENUM_NAS100_SYMBOL {
 // Broker-specific symbol name for USOIL (select the one your broker uses)
 enum ENUM_USOIL_SYMBOL {
   USOIL,
+  SPOTCRUDE,
   XTIUSD,
   WTI,
   USOUSD
@@ -1324,6 +1325,7 @@ string ResolveSymbol(string rawSymbol)
   }
   if (rawSymbol == "USOIL") {
     switch(usoilSymbol) {
+      case SPOTCRUDE:   return "SpotCrude";
       case XTIUSD:      return "XTIUSD";
       case WTI:         return "WTI";
       case USOUSD:      return "USOUSD";
