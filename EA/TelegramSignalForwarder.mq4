@@ -4,7 +4,7 @@
 //+------------------------------------------------------------------+
 // Formatting style: K&R, 2 spaces
 #property strict
-#property version "2.18"
+#property version "2.19"
 
 #define MAX_TP_LEVELS 9
 
@@ -18,17 +18,14 @@ enum ENUM_NAS100_SYMBOL {
 // Broker-specific symbol name for USOIL (select the one your broker uses)
 enum ENUM_USOIL_SYMBOL {
   USOIL,
-  SPOTCRUDE_R,  // SpotCrude.r
   XTIUSD,
   WTI,
-  USOUSD,
-  USOIL_R       // USOIL.r
+  USOUSD
 };
 
 // Broker-specific symbol name for US30 (select the one your broker uses)
 enum ENUM_US30_SYMBOL {
   US30,
-  US30_R,       // US30.r
   DJ30,
   DJI30,
   WS30,
@@ -1327,17 +1324,14 @@ string ResolveSymbol(string rawSymbol)
   }
   if (rawSymbol == "USOIL") {
     switch(usoilSymbol) {
-      case SPOTCRUDE_R: return "SpotCrude.r";
       case XTIUSD:      return "XTIUSD";
       case WTI:         return "WTI";
       case USOUSD:      return "USOUSD";
-      case USOIL_R:     return "USOIL.r";
       default:          return "USOIL";
     }
   }
   if (rawSymbol == "US30") {
     switch(us30Symbol) {
-      case US30_R:    return "US30.r";
       case DJ30:      return "DJ30";
       case DJI30:     return "DJI30";
       case WS30:      return "WS30";
