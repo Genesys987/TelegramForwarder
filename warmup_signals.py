@@ -45,6 +45,13 @@ def is_warmup_message(text: str) -> tuple[bool, SignalType | None, str | None]:
     if "\n" in stripped:
         return False, None, None
 
+    if re.search(
+        r"\b(?:sl|stop\s*loss|tp\d*|take\s*profit)\s*:?\s*(?:at\s+)?\d",
+        stripped,
+        re.IGNORECASE,
+    ):
+        return False, None, None
+
     matches = list(_WARMUP_PATTERN.finditer(stripped))
 
     # SYMBOL BUY/SELL anywhere in the line takes priority (surrounding words are ignored)
