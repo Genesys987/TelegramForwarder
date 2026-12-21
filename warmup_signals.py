@@ -14,6 +14,12 @@ _WARMUP_SYMBOL_MAP = {
 }
 
 
+_WARMUP_PATTERN = re.compile(
+    r"\b(?:(xauusd|gold|nas100|nq)\s+(buy|sell)|(buy|sell)\s+(xauusd|gold|nas100|nq))\b",
+    re.IGNORECASE,
+)
+
+
 def is_warmup_message(text: str) -> tuple[bool, SignalType | None, str | None]:
     """
     Check if the message is a standalone warmup signal (no TP/SL) that instructs
@@ -39,33 +45,27 @@ def is_warmup_message(text: str) -> tuple[bool, SignalType | None, str | None]:
     if "\n" in stripped:
         return False, None, None
 
-    # Match: SYMBOL BUY/SELL anywhere in the line (surrounding words are ignored)
-    m = re.search(
-        r"\b(xauusd|gold|nas100|nq)\s+(buy|sell)\b",
-        stripped,
-        re.IGNORECASE,
-    )
-    if m:
-        raw_symbol = m.group(1).upper()
-        signal_type = m.group(2).upper()
+    matches = list(_WARMUP_PATTERN.finditer(stripped))
+
+    # SYMBOL BUY/SELL anywhere in the line takes priority (surrounding words are ignored)
+    symbol_first = next((m for m in matches if m.group(1)), None)
+    if symbol_first:
+        raw_symbol = symbol_first.group(1).upper()
+        signal_type = symbol_first.group(2).upper()
         symbol = _WARMUP_SYMBOL_MAP.get(raw_symbol, raw_symbol)
         return True, signal_type, symbol
 
-    # Also handle action-first format anywhere in the line: "...sell gold now"
-    m2 = re.search(
-        r"\b(buy|sell)\s+(xauusd|gold|nas100|nq)\b",
-        stripped,
-        re.IGNORECASE,
-    )
-    if m2:
+    # Otherwise fall back to action-first format anywhere in the line: "...sell gold now"
+    action_first = next((m for m in matches if m.group(3)), None)
+    if action_first:
         # Reject if trailing text contains a numeric range like "4000-4010" or "4000/4010"
         # — that signals a regular trade entry, not a warmup placeholder
-        trailing = stripped[m2.end():].strip()
+        trailing = stripped[action_first.end():].strip()
         if re.search(r"\d+[-\/]\d+", trailing):
             logger.info("Signal is not a warmup message.")
             return False, None, None
-        signal_type = m2.group(1).upper()
-        raw_symbol = m2.group(2).upper()
+        signal_type = action_first.group(3).upper()
+        raw_symbol = action_first.group(4).upper()
         symbol = _WARMUP_SYMBOL_MAP.get(raw_symbol, raw_symbol)
         return True, signal_type, symbol
 
