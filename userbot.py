@@ -194,7 +194,9 @@ async def handle_new_message(event):
                             signal_data.timestamp_utc = int(
                                 datetime.now(timezone.utc).timestamp()
                             )
-                        warmup_gid = await process_warmup_signal_modify(signal_data)
+                        warmup_gid = await process_warmup_signal_modify(
+                            signal_data, message_id
+                        )
                         if warmup_gid:
                             await forward_to_archive(message, chat_title, warmup_gid)
                     else:
@@ -306,7 +308,9 @@ async def handle_new_message(event):
                             )
 
                         # Process as modify signal
-                        warmup_gid = await process_warmup_signal_modify(signal_data)
+                        warmup_gid = await process_warmup_signal_modify(
+                            signal_data, message_id
+                        )
                         if warmup_gid:
                             await forward_to_archive(message, chat_title, warmup_gid)
                         return  # Don't process as standard signal
@@ -352,6 +356,7 @@ def detect_signal_type(message_text, stoploss_regexp):
         re.search(r"(breakeven|break\s*even)", message_text, re.IGNORECASE)
         or re.search(r"\bBE\b", message_text)  # uppercase BE = break even abbreviation
         or re.fullmatch(r"\s*Sl\s+entry\s*", message_text, re.IGNORECASE)  # standalone "Sl entry" = move SL to entry (breakeven)
+        or re.search(r"\bsl\s+to\s+be\b", message_text, re.IGNORECASE)  # "SL to BE" = move SL to breakeven
         or re.search(r"go(?:ing)?\s+risk\s+free", message_text, re.IGNORECASE)  # "Going risk free" / "Go risk free"
     )
     is_close = bool(
@@ -490,11 +495,8 @@ async def process_warmup_signal(
         f"   Ready üzenet felismerve: {signal_type} {warmup_symbol} (EA számítja ki TP/SL értékeket)"
     )
 
-    # "Open order:" warmup format uses a single TP slot
-    tp_levels = 1 if re.search(r"Open\s+order\s*:", message_text, re.IGNORECASE) else 4
-
     # Generate warmup signal with detected symbol
-    signal_data = generate_warmup_signal(signal_type, warmup_symbol, tp_levels=tp_levels)
+    signal_data = generate_warmup_signal(signal_type, warmup_symbol)
     if not signal_data:
         logger.error("   Warmup signal generálás sikertelen")
         return None
@@ -527,7 +529,7 @@ async def process_warmup_signal(
         return None
 
 
-async def process_warmup_signal_modify(signal_data: SignalData):
+async def process_warmup_signal_modify(signal_data: SignalData, message_id: int | None = None):
     """Process  signals as modifications to existing warmup signals."""
     global current_warmup_gid
 
@@ -561,6 +563,11 @@ async def process_warmup_signal_modify(signal_data: SignalData):
         warmup_gid = current_warmup_gid
         current_warmup_gid = None
         logger.info("   Warmup signal törölve a trackingből")
+        # Register this message's own ID -> GID so later replies targeting
+        # the full signal (not just the original warmup placeholder) resolve too
+        if message_id is not None:
+            add_gid_mapping(message_id, warmup_gid)
+            logger.info(f"   Map tárolva: MsgID {message_id} -> GID {warmup_gid}")
         return warmup_gid
     else:
         logger.error(

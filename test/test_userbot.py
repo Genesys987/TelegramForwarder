@@ -175,6 +175,74 @@ class TestHandleNewMessage(unittest.TestCase):
             )
 
 
+class TestWarmupModifyGidMapping(unittest.TestCase):
+    """
+    Regression tests: the follow-up full signal that replies to a warmup
+    placeholder reuses the warmup's GID, but must also register its OWN
+    message id in the GID map. Otherwise a later reply (e.g. breakeven)
+    targeting that full-signal message - rather than the original warmup
+    placeholder - could never resolve its GID.
+    """
+
+    def setUp(self):
+        ub.message_id_to_group_id.clear()
+        ub.current_warmup_gid = None
+
+    def test_breakeven_reply_to_full_signal_message_resolves_gid(self):
+        """
+        End-to-end: warmup placeholder (msg 1001) already mapped to GID 555.
+        A reply to it with the full signal (msg 1002) must register msg 1002
+        -> GID 555 too, so a later breakeven reply to msg 1002 (msg 1003)
+        can still resolve GID 555.
+        """
+        chat_title = ub.WARMUP_SIGNAL_CHANNEL
+        ub.message_id_to_group_id[1001] = 555
+        ub.current_warmup_gid = 555
+
+        def fake_add_gid_mapping(message_id, group_id):
+            ub.message_id_to_group_id[message_id] = group_id
+
+        full_signal_message = FakeMessage(
+            text="Modify order: BUY XAUUSD at 4509 sl: 4498 tp: 4520",
+            msg_id=1002,
+            is_reply=True,
+            reply_to_msg_id=1001,
+        )
+        full_signal_event = FakeEvent(full_signal_message, chat_title=chat_title)
+
+        breakeven_message = FakeMessage(
+            text="Breakeven please",
+            msg_id=1003,
+            is_reply=True,
+            reply_to_msg_id=1002,
+        )
+        breakeven_event = FakeEvent(breakeven_message, chat_title=chat_title)
+
+        with (
+            patch.object(ub, "add_signal_to_queue", return_value=True),
+            patch.object(ub, "add_gid_mapping", side_effect=fake_add_gid_mapping),
+            patch.object(ub, "process_signal", new_callable=Mock) as proc_mock,
+            patch.object(ub, "forward_to_archive", new_callable=AsyncMock),
+        ):
+            proc_mock.return_value = True
+
+            # Full signal arrives as a reply to the warmup placeholder
+            asyncio.run(ub.handle_new_message(full_signal_event))
+            self.assertEqual(
+                ub.message_id_to_group_id.get(1002),
+                555,
+                "Full-signal message's own id should be mapped to the warmup GID",
+            )
+
+            # Breakeven arrives as a reply to the full signal message (not the warmup placeholder)
+            asyncio.run(ub.handle_new_message(breakeven_event))
+
+            proc_mock.assert_called_once()
+            called_args = proc_mock.call_args[0]
+            self.assertEqual(called_args[0], "BREAKEVEN")
+            self.assertEqual(called_args[1], 555)
+
+
 class TestDetectSignalTypeRiskFree(unittest.TestCase):
     def test_going_risk_free_is_breakeven(self):
         """Messages containing 'going risk free' should be detected as BREAKEVEN."""
@@ -185,6 +253,12 @@ class TestDetectSignalTypeRiskFree(unittest.TestCase):
         """Messages containing 'go risk free' should be detected as BREAKEVEN."""
         result = ub.detect_signal_type("Go risk free now!", ub.stoploss_regexp)
         self.assertEqual(result, "BREAKEVEN")
+
+    def test_sl_to_be_is_breakeven(self):
+        """'SL to BE' (case-insensitive) should be detected as BREAKEVEN."""
+        for text in ["SL to BE", "sl to be", "Sl To Be", "Move SL to BE now 🔒"]:
+            result = ub.detect_signal_type(text, ub.stoploss_regexp)
+            self.assertEqual(result, "BREAKEVEN", f"'{text}' should be BREAKEVEN")
 
 
 if __name__ == "__main__":
