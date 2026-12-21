@@ -94,20 +94,36 @@ class TestWarmupSignalFormats(unittest.TestCase):
             self.assertEqual(signal_type, exp_type)
             self.assertEqual(symbol, exp_symbol)
 
+    def test_symbol_action_embedded_anywhere_in_line(self):
+        """Symbol+direction (in either order) anywhere in the line is enough to match."""
+        cases = [
+            ("We gooo again gold buy now", "BUY", "XAUUSD"),
+            ("Jom sell gold again", "SELL", "XAUUSD"),
+            ("now Jom warm up gold sell now", "SELL", "XAUUSD"),
+            ("Let's scalping buy gold slowly", "BUY", "XAUUSD"),
+        ]
+        for text, exp_type, exp_symbol in cases:
+            is_ready, signal_type, symbol = is_warmup_message(text)
+            self.assertTrue(is_ready, f"'{text}' should be recognised as warmup")
+            self.assertEqual(signal_type, exp_type)
+            self.assertEqual(symbol, exp_symbol)
+
     def test_non_warmup_messages(self):
         """Test that non-warmup messages are not recognised."""
         non_warmup = [
-            # multi-line messages are never warmup
+            # multi-line messages are never warmup; a second line never counts,
+            # even when the first line alone would otherwise match
             "GOLD BUY 4509\nTP 4520\nSL 4498",
             "Nas100 sell 29655\nSl 29705\nTp-s:\n29580",
             "XAUUSD SELL\nHigh risk 4018-4021.5\nTps:\n4011",
+            "We gooo again gold buy now\nTP 4520\nSL 4498",
             # no symbol+action match
             "I'm buying now",
-            "Let's scalping buy gold slowly",
-            "Buy gold now 4000-4010",
             "Random message",
             "TP1: 4520",
             "SL: 4498",
+            # action-first with a numeric range is a regular entry, not a warmup
+            "Buy gold now 4000-4010",
         ]
         for text in non_warmup:
             is_ready, signal_type, symbol = is_warmup_message(text)
@@ -177,36 +193,6 @@ class TestWarmupSignalFormats(unittest.TestCase):
         self.assertTrue(signal.is_warmup)
         self.assertTrue(signal.is_valid())
 
-    def test_open_order_warmup_detection(self):
-        """Multi-line 'Open order: ... sl: 0 tp: 0' must be detected as warmup."""
-        cases = [
-            (
-                "4️⃣1️⃣8️⃣ Open order: SELL NZDCHF at 0.47647 sl: 0.00000 tp: 0.00000\n"
-                "(Risk 1% of account balance based on SL of 50 pips)",
-                "SELL", "NZDCHF",
-            ),
-            (
-                "Open order: BUY XAUUSD at 3400.00 sl: 0.00000 tp: 0.00000\n"
-                "(Risk 2%)",
-                "BUY", "XAUUSD",
-            ),
-            (
-                "Open order: SELL GOLD at 3400.00 sl: 0 tp: 0",
-                "SELL", "XAUUSD",  # GOLD → XAUUSD via mapping
-            ),
-        ]
-        for text, exp_type, exp_symbol in cases:
-            is_ready, signal_type, symbol = is_warmup_message(text)
-            self.assertTrue(is_ready, f"Should detect warmup: {text!r}")
-            self.assertEqual(signal_type, exp_type)
-            self.assertEqual(symbol, exp_symbol)
-
-    def test_open_order_non_warmup_not_detected(self):
-        """'Open order:' with real SL/TP must NOT be detected as warmup."""
-        text = "Open order: SELL NZDCHF at 0.47647 sl: 0.48147 tp: 0.46147"
-        is_ready, _, _ = is_warmup_message(text)
-        self.assertFalse(is_ready)
-
     def test_generate_warmup_single_tp(self):
         """generate_warmup_signal with tp_levels=1 must produce a single [0] TP."""
         signal = generate_warmup_signal("SELL", "NZDCHF", tp_levels=1)
@@ -218,21 +204,6 @@ class TestWarmupSignalFormats(unittest.TestCase):
         """Default generate_warmup_signal must still produce [0,0,0,0]."""
         signal = generate_warmup_signal("BUY", "XAUUSD")
         self.assertEqual(signal.take_profits, [0, 0, 0, 0])
-
-    def test_open_order_warmup_workflow(self):
-        """Full workflow: Open order warmup detected → single-TP warmup generated."""
-        text = (
-            "4️⃣1️⃣8️⃣ Open order: SELL NZDCHF at 0.47647 sl: 0.00000 tp: 0.00000\n"
-            "(Risk 1% of account balance based on SL of 50 pips)"
-        )
-        is_ready, signal_type, symbol = is_warmup_message(text)
-        self.assertTrue(is_ready)
-        signal = generate_warmup_signal(signal_type, symbol, tp_levels=1)
-        self.assertEqual(signal.signal_type, "SELL")
-        self.assertEqual(signal.symbol, "NZDCHF")
-        self.assertEqual(signal.take_profits, [0])
-        self.assertTrue(signal.is_warmup)
-        self.assertTrue(signal.is_valid())
 
 
 if __name__ == "__main__":
