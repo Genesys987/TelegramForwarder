@@ -108,6 +108,20 @@ class TestWarmupSignalFormats(unittest.TestCase):
             self.assertEqual(signal_type, exp_type)
             self.assertEqual(symbol, exp_symbol)
 
+    def test_action_now_symbol_pattern(self):
+        """'SELL NOW GOLD' style (direction, 'now', symbol) should also match."""
+        cases = [
+            ("SELL NOW GOLD", "SELL", "XAUUSD"),
+            ("sell now gold", "SELL", "XAUUSD"),
+            ("BUY NOW GOLD", "BUY", "XAUUSD"),
+            ("GOLD NOW SELL", "SELL", "XAUUSD"),
+        ]
+        for text, exp_type, exp_symbol in cases:
+            is_ready, signal_type, symbol = is_warmup_message(text)
+            self.assertTrue(is_ready, f"'{text}' should be recognised as warmup")
+            self.assertEqual(signal_type, exp_type)
+            self.assertEqual(symbol, exp_symbol)
+
     def test_non_warmup_messages(self):
         """Test that non-warmup messages are not recognised."""
         non_warmup = [

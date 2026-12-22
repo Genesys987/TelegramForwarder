@@ -15,7 +15,8 @@ _WARMUP_SYMBOL_MAP = {
 
 
 _WARMUP_PATTERN = re.compile(
-    r"\b(?:(xauusd|gold|nas100|nq)\s+(buy|sell)|(buy|sell)\s+(xauusd|gold|nas100|nq))\b",
+    r"\b(?:(xauusd|gold|nas100|nq)(?:\s+now)?\s+(buy|sell)"
+    r"|(buy|sell)(?:\s+now)?\s+(xauusd|gold|nas100|nq))\b",
     re.IGNORECASE,
 )
 
@@ -26,8 +27,9 @@ def is_warmup_message(text: str) -> tuple[bool, SignalType | None, str | None]:
     the EA to open a position; the real TP/SL arrives as a follow-up message.
 
     A warmup message is a single line (no newlines) that contains, anywhere in the
-    line, a SYMBOL BUY/SELL or BUY/SELL SYMBOL pair (surrounding words are ignored),
-    e.g. "We gooo again gold buy now" or "Jom sell gold again".
+    line, a SYMBOL BUY/SELL or BUY/SELL SYMBOL pair (surrounding words are ignored,
+    and an optional "now" is allowed between the two), e.g. "We gooo again gold buy
+    now", "Jom sell gold again" or "SELL NOW GOLD".
 
     Single-line supported symbols: XAUUSD, GOLD, NAS100, NQ
 
