@@ -1000,7 +1000,7 @@ class TestSignalParser(unittest.TestCase):
         self.assertEqual(result.entry, 1.0870)
 
     def test_new_signal_formats(self):
-        """Test new signal formats from user specification (signals 1-10)."""
+        """Test new signal formats from user specification (signals 1-11)."""
 
         cases = [
             # Signal 1: High risk prefix + standalone range entry
@@ -1053,6 +1053,11 @@ class TestSignalParser(unittest.TestCase):
                 "Very high risk:\nXauUsd Sell Limit\n4058-4066\nSl 4072\nSl entry at 4055.5\nTp-s:\n4054\n4048\n4042\n4034",
                 "SELLLIMIT", "XAUUSD", 4058.0, [4054.0, 4048.0, 4042.0, 4034.0], 4072.0,
             ),
+            # Signal 11: bare "high" prefix (no "risk" word) + standalone range entry
+            (
+                "high Xauusd buy \n3588-3585\n\nSl 3580\n\nTp-s:\n3592\n3597\n3606\n3612\n3622",
+                "BUY", "XAUUSD", 3588.0, [3592.0, 3597.0, 3606.0, 3612.0, 3622.0], 3580.0,
+            ),
         ]
 
         for i, (text, exp_type, exp_symbol, exp_entry, exp_tps, exp_sl) in enumerate(cases, 1):
@@ -1065,7 +1070,7 @@ class TestSignalParser(unittest.TestCase):
                 self.assertEqual(result.take_profits, exp_tps, f"Signal {i} TPs")
                 self.assertEqual(result.stop_loss, exp_sl, f"Signal {i} SL")
 
-        print("✅ All 10 new signal formats passed!")
+        print("✅ All 11 new signal formats passed!")
 
     def test_now_at_and_limit_at_formats(self):
         """Test 'SYMBOL ACTION now at PRICE' and 'SYMBOL ACTION LIMIT at PRICE' formats."""

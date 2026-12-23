@@ -186,7 +186,7 @@ class TestWarmupModifyGidMapping(unittest.TestCase):
 
     def setUp(self):
         ub.message_id_to_group_id.clear()
-        ub.current_warmup_gid = None
+        ub.pending_warmup_gids.clear()
 
     def test_breakeven_reply_to_full_signal_message_resolves_gid(self):
         """
@@ -197,7 +197,7 @@ class TestWarmupModifyGidMapping(unittest.TestCase):
         """
         chat_title = ub.WARMUP_SIGNAL_CHANNEL
         ub.message_id_to_group_id[1001] = 555
-        ub.current_warmup_gid = 555
+        ub.pending_warmup_gids[ub.clean_channel_name(chat_title)] = 555
 
         def fake_add_gid_mapping(message_id, group_id):
             ub.message_id_to_group_id[message_id] = group_id
@@ -241,6 +241,54 @@ class TestWarmupModifyGidMapping(unittest.TestCase):
             called_args = proc_mock.call_args[0]
             self.assertEqual(called_args[0], "BREAKEVEN")
             self.assertEqual(called_args[1], 555)
+
+
+class TestPendingWarmupPerChannel(unittest.TestCase):
+    """
+    Regression tests: pending warmup GIDs are tracked per source channel, so
+    a second channel's warmup placeholder cannot overwrite/clobber a first
+    channel's still-pending warmup GID before its own follow-up message
+    arrives (see pending_warmup_gids in userbot.py).
+    """
+
+    def setUp(self):
+        ub.pending_warmup_gids.clear()
+        ub.message_id_to_group_id.clear()
+
+    def test_two_channels_pending_warmups_do_not_clobber_each_other(self):
+        with (
+            patch.object(ub, "add_signal_to_queue", return_value=True),
+            patch.object(ub, "get_next_group_id", side_effect=[101, 202]),
+            patch.object(ub, "add_gid_mapping"),
+        ):
+            gid_a = asyncio.run(
+                ub.process_warmup_signal("BUY NOW GOLD", 1, None, "Apple")
+            )
+            gid_b = asyncio.run(
+                ub.process_warmup_signal("SELL NOW GOLD", 2, None, "Boss FX")
+            )
+
+        self.assertEqual(gid_a, 101)
+        self.assertEqual(gid_b, 202)
+        # Both channels' pending GIDs must still be tracked independently
+        self.assertEqual(ub.pending_warmup_gids[ub.clean_channel_name("Apple")], 101)
+        self.assertEqual(ub.pending_warmup_gids[ub.clean_channel_name("Boss FX")], 202)
+
+        # Apple's follow-up (TP/SL) must resolve to its own GID (101), not Boss FX's
+        signal_data = SimpleNamespace(
+            symbol="XAUUSD", take_profits=[4520], stop_loss=4498, timestamp_utc=123
+        )
+        with patch.object(ub, "add_signal_to_queue", return_value=True):
+            result_gid = asyncio.run(
+                ub.process_warmup_signal_modify(
+                    signal_data, None, ub.clean_channel_name("Apple")
+                )
+            )
+
+        self.assertEqual(result_gid, 101)
+        # Apple's pending GID is now cleared, but Boss FX's must remain untouched
+        self.assertNotIn(ub.clean_channel_name("Apple"), ub.pending_warmup_gids)
+        self.assertEqual(ub.pending_warmup_gids[ub.clean_channel_name("Boss FX")], 202)
 
 
 class TestDetectSignalTypeRiskFree(unittest.TestCase):
