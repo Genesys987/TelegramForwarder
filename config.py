@@ -79,14 +79,22 @@ MESSAGE_GID_MAP_FILE = os.path.join(_basedir, "message_gid_map.json")
 # ----------------------
 # Warmup Signal Settings
 # ----------------------
-WARMUP_SIGNAL_CHANNEL = config.get("WARMUP_SIGNAL_CHANNEL") or "FXTM"
+# Comma-separated list of source channels allowed to trigger a warmup/ready
+# signal (input matching). Required - no fallback/default value.
+_warmup_channels_raw = config.get("WARMUP_SIGNAL_CHANNELS")
+assert _warmup_channels_raw, "WARMUP_SIGNAL_CHANNELS is not set in .env file"
+WARMUP_SIGNAL_CHANNELS = [
+    c.strip() for c in _warmup_channels_raw.split(",") if c.strip()
+]
+assert WARMUP_SIGNAL_CHANNELS, "WARMUP_SIGNAL_CHANNELS is not set in .env file"
 
-# ----------------------
-# Non-Reply SL Modification Settings
-# ----------------------
-# Channel name for non-reply SL modifications (configurable for testing)
-# Default: "FXTM" for production, can be set to "LocalDemo" for testing
-NON_REPLY_SL_CHANNEL_ID = config.get("NON_REPLY_SL_CHANNEL_ID") or "FXTM"
+# Single channel name used as the EA-facing label (channel_name) for every
+# warmup signal, regardless of which configured channel actually triggered
+# it. Always the first configured warmup channel, so EA-side config
+# (allowed channels, lot size factor, magic number) and the matching
+# between a warmup order's creation and its TP/SL finalization never
+# depend on which of the configured channels sent the message.
+WARMUP_SIGNAL_CHANNEL = WARMUP_SIGNAL_CHANNELS[0]
 
 SESSION_NAME = config.get("SESSION_NAME") or "userbot_session"
 

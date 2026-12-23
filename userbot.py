@@ -15,9 +15,9 @@ from config import (
     INVITE_LINKS,
     LAST_GID_FILE,
     MESSAGE_GID_MAP_FILE,
-    NON_REPLY_SL_CHANNEL_ID,
     SESSION_NAME,
     WARMUP_SIGNAL_CHANNEL,
+    WARMUP_SIGNAL_CHANNELS,
 )
 from file_locks import last_gid_lock, message_gid_map_lock
 from queue_manager import add_signal_to_queue
@@ -31,6 +31,11 @@ from stoploss_update import (
 from warmup_signals import generate_warmup_signal, is_warmup_message
 
 logger = logging.getLogger(__name__)
+
+# Pre-cleaned (4-letter) names of channels allowed to trigger a warmup signal
+WARMUP_CHANNELS_CLEAN = {
+    clean_channel_name(channel) for channel in WARMUP_SIGNAL_CHANNELS
+}
 
 # --- Perzisztens Group ID Számláló ---
 current_group_id = 1000
@@ -77,8 +82,10 @@ def get_next_group_id():  # Következő GID lekérése és mentése
 message_id_to_group_id = {}
 
 # --- Warmup Signal Tracking ---
-# Store the last warmup signal GID from FXTM channel
-current_warmup_gid = None
+# Tracks at most one pending (not-yet-finalized) warmup signal GID per source
+# channel (keyed by its clean/4-letter name), so concurrent warmups from
+# different channels don't overwrite each other's pending GID.
+pending_warmup_gids: dict[str, int] = {}
 
 
 @message_gid_map_lock
@@ -175,11 +182,10 @@ async def handle_new_message(event):
                 # Check if reply contains a new signal instead of just logging unknown
                 signal_data = parse_signal(message_text)
                 if signal_data:
-                    # Check if this is a reply to a known warmup signal
+                    # Check if this is a reply to a known warmup signal from this same channel
                     if (
                         retrieved_group_id is not None
-                        and current_warmup_gid is not None
-                        and retrieved_group_id == current_warmup_gid
+                        and pending_warmup_gids.get(clean_channel) == retrieved_group_id
                     ):
                         logger.info(
                             f"Reply warmup modify felismerve: GID {retrieved_group_id}, TP/SL frissítés"
@@ -195,7 +201,7 @@ async def handle_new_message(event):
                                 datetime.now(timezone.utc).timestamp()
                             )
                         warmup_gid = await process_warmup_signal_modify(
-                            signal_data, message_id
+                            signal_data, message_id, clean_channel
                         )
                         if warmup_gid:
                             await forward_to_archive(message, chat_title, warmup_gid)
@@ -232,14 +238,14 @@ async def handle_new_message(event):
                     is_success = False
 
                     if signal_type == "MODIFY":
-                        # Handle SL modification using existing logic
-                        channel_name = NON_REPLY_SL_CHANNEL_ID
+                        # Handle SL modification using existing logic (real channel,
+                        # consistent with CLOSE/BREAKEVEN below)
                         is_success = process_stoploss_non_reply(
-                            message_text, channel_name, latest_group_id
+                            message_text, clean_channel, latest_group_id
                         )
                         if is_success:
                             logger.info(
-                                f"Non-reply SL modification successfully processed from {channel_name}"
+                                f"Non-reply SL modification successfully processed from {clean_channel}"
                             )
                     else:
                         # Handle CLOSE and BREAKEVEN operations on latest signal
@@ -271,8 +277,7 @@ async def handle_new_message(event):
         try:
             group_id = None
             clean_name = clean_channel_name(chat_title)
-            warmup_channel_clean = clean_channel_name(WARMUP_SIGNAL_CHANNEL)
-            if clean_name == warmup_channel_clean:
+            if clean_name in WARMUP_CHANNELS_CLEAN:
                 # Warmup message
                 logger.info(
                     "Checking for ready/warmup modify message in warmup channel."
@@ -291,10 +296,8 @@ async def handle_new_message(event):
                 # Try to parse as standard signal
                 signal_data = parse_signal(message_text)
                 if signal_data:
-                    # Check if this is from warmup channel and should modify a warmup signal
-                    clean_name = clean_channel_name(chat_title)
-                    warmup_channel_clean = clean_channel_name(WARMUP_SIGNAL_CHANNEL)
-                    if clean_name == warmup_channel_clean and current_warmup_gid:
+                    # Check if this channel has a pending warmup signal to modify
+                    if clean_name in pending_warmup_gids:
                         # Add metadata to signal_data
                         if message.date:
                             if message.date.tzinfo is None:
@@ -309,7 +312,7 @@ async def handle_new_message(event):
 
                         # Process as modify signal
                         warmup_gid = await process_warmup_signal_modify(
-                            signal_data, message_id
+                            signal_data, message_id, clean_name
                         )
                         if warmup_gid:
                             await forward_to_archive(message, chat_title, warmup_gid)
@@ -511,10 +514,11 @@ async def process_warmup_signal(
     add_gid_mapping(message_id, group_id)
     logger.info(f"   Map tárolva: MsgID {message_id} -> GID {group_id}")
 
-    # Store warmup signal GID for later modification
-    global current_warmup_gid
-    current_warmup_gid = group_id
-    logger.info(f"   Warmup signal tárolva: GID {group_id}")
+    # Store warmup signal GID for later modification, keyed by source channel
+    # so concurrent warmups from other channels don't overwrite this one
+    channel_key = clean_channel_name(channel_name)
+    pending_warmup_gids[channel_key] = group_id
+    logger.info(f"   Warmup signal tárolva: GID {group_id} (csatorna: {channel_key})")
 
     # Add to queue
     if add_signal_to_queue(signal_data):
@@ -525,27 +529,28 @@ async def process_warmup_signal(
             f"   Hiba: Warmup jelzés queue-hoz adása sikertelen (GID {group_id})."
         )
         # Clear warmup GID if failed to add to queue
-        current_warmup_gid = None
+        pending_warmup_gids.pop(channel_key, None)
         return None
 
 
-async def process_warmup_signal_modify(signal_data: SignalData, message_id: int | None = None):
+async def process_warmup_signal_modify(
+    signal_data: SignalData, message_id: int | None, channel_key: str
+):
     """Process  signals as modifications to existing warmup signals."""
-    global current_warmup_gid
-
-    # Check if there's a pending warmup signal
-    if not current_warmup_gid:
+    # Check if there's a pending warmup signal for this specific channel
+    warmup_gid = pending_warmup_gids.get(channel_key)
+    if not warmup_gid:
         logger.info("   Nincs várakozó warmup signal, standard processing.")
         return False
 
     logger.info(
-        f"   Warmup signal modify: GID {current_warmup_gid} frissítése új TP/SL értékekkel"
+        f"   Warmup signal modify: GID {warmup_gid} frissítése új TP/SL értékekkel"
     )
 
     # Create modify signal with new TP/SL values but keep original GID
     modify_data = SignalData(
         signal_type="MODIFY",
-        group_id=current_warmup_gid,  # Use original warmup GID
+        group_id=warmup_gid,  # Use original warmup GID
         symbol=signal_data.symbol or "XAUUSD",
         take_profits=signal_data.take_profits or [],
         stop_loss=signal_data.stop_loss,
@@ -557,11 +562,10 @@ async def process_warmup_signal_modify(signal_data: SignalData, message_id: int 
     # Add to queue as modification
     if add_signal_to_queue(modify_data):
         logger.info(
-            f"   Warmup modify signal queue-hoz adva (GID {current_warmup_gid})."
+            f"   Warmup modify signal queue-hoz adva (GID {warmup_gid})."
         )
-        # Clear warmup tracking as it's now processed
-        warmup_gid = current_warmup_gid
-        current_warmup_gid = None
+        # Clear warmup tracking for this channel as it's now processed
+        pending_warmup_gids.pop(channel_key, None)
         logger.info("   Warmup signal törölve a trackingből")
         # Register this message's own ID -> GID so later replies targeting
         # the full signal (not just the original warmup placeholder) resolve too
@@ -571,7 +575,7 @@ async def process_warmup_signal_modify(signal_data: SignalData, message_id: int 
         return warmup_gid
     else:
         logger.error(
-            f"   Hiba: warmup modify signal queue-hoz adása sikertelen (GID {current_warmup_gid})."
+            f"   Hiba: warmup modify signal queue-hoz adása sikertelen (GID {warmup_gid})."
         )
         return False
 

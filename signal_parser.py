@@ -587,9 +587,10 @@ def parse_signal(text: str) -> SignalData | None:
                 signal.entry = parse_entry_price(entry_text, signal.signal_type)
                 continue
 
-            # NEW: "High risk SYMBOL BUY/SELL [LIMIT] [price]" - risk-prefixed signals
+            # NEW: "High risk SYMBOL BUY/SELL [LIMIT] [price]" / "High SYMBOL BUY/SELL [LIMIT] [price]"
+            # - risk-prefixed (or bare "high") signals
             match_risk_prefix = re.match(
-                r"^(?:very\s+high\s+risk|high\s+risk)\s*[;:,]?\s*([\w\.\/\-]+)\s+(BUY|SELL)(?:\s+(LIMIT))?\s*([\d\/\.\-@]*)",
+                r"^(?:very\s+high\s+risk|high\s+risk|high)\s*[;:,]?\s*([\w\.\/\-]+)\s+(BUY|SELL)(?:\s+(LIMIT))?\s*([\d\/\.\-@]*)",
                 line_clean,
                 re.IGNORECASE,
             )
